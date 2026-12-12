@@ -1,0 +1,2 @@
+CREATE INDEX "tickets_created_idx" ON "maintenance"."tickets" USING btree ("created_at");--> statement-breakpoint
+CREATE INDEX "tickets_priority_rank_created_idx" ON "maintenance"."tickets" USING btree ((CASE "priority" WHEN 'EMERGENCY' THEN 0 WHEN 'URGENT' THEN 1 ELSE 2 END),"created_at" DESC NULLS FIRST);

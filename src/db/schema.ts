@@ -127,6 +127,14 @@ export const tickets = maintenanceSchema.table(
       table.status,
     ),
     index('tickets_asset_created_idx').on(table.assetId, table.createdAt),
+    // Optimization (S8): RF-04 reports filter by creation date.
+    index('tickets_created_idx').on(table.createdAt),
+    // Optimization (S8): the incident list is ordered by priority rank, then newest first.
+    // Same expression as TicketsService.list, so the first page is read from the index.
+    index('tickets_priority_rank_created_idx').on(
+      sql`(CASE ${table.priority} WHEN 'EMERGENCY' THEN 0 WHEN 'URGENT' THEN 1 ELSE 2 END)`,
+      table.createdAt.desc().nullsFirst(),
+    ),
   ],
 );
 

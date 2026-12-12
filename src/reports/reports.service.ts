@@ -171,8 +171,11 @@ export class ReportsService {
     const from = params.from ?? addDays(to, -29);
     if (to < from)
       throw new ProblemException(400, 'El rango de fechas es inválido');
+    // Days in Chile turned into an instant range, so PostgreSQL can use tickets_created_idx
+    // (casting created_at to a local date per row forced a full scan). Same days as before.
     const inRange = and(
-      sql`${LOCAL_DAY(tickets.createdAt)} BETWEEN ${from}::date AND ${to}::date`,
+      sql`${tickets.createdAt} >= (${from}::date)::timestamp AT TIME ZONE 'America/Santiago'`,
+      sql`${tickets.createdAt} < (${to}::date + 1)::timestamp AT TIME ZONE 'America/Santiago'`,
       params.priority ? eq(tickets.priority, params.priority) : undefined,
     );
     let rows: ReportResult['rows'];
