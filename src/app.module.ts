@@ -24,6 +24,7 @@ import { WorkLogsController } from './work-logs/work-logs.controller.js';
 import { WorkLogsService } from './work-logs/work-logs.service.js';
 import { ReportsController } from './reports/reports.controller.js';
 import { ReportsService } from './reports/reports.service.js';
+import { AuditController } from './audit/audit.controller.js';
 import { UsersController } from './users/users.controller.js';
 import { UsersService } from './users/users.service.js';
 
@@ -37,6 +38,7 @@ import { UsersService } from './users/users.service.js';
     PreventiveController,
     WorkLogsController,
     ReportsController,
+    AuditController,
   ],
   providers: [
     UsersService,
