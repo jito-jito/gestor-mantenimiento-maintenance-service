@@ -8,6 +8,7 @@ import {
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import type { NextFunction, Request, Response } from 'express';
+import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
 import { randomUUID } from 'node:crypto';
 import { ProblemException } from './problem.js';
 
@@ -40,15 +41,18 @@ export const Public = () => SetMetadata(PUBLIC_KEY, true);
 /**
  * Resolves the caller and applies role-based access.
  *
- * AUTH_MODE=demo (default until the Entra ID tenant exists) trusts the X-Demo-Role and
- * X-Demo-User headers sent by the frontend's demo login. It is NOT secure and must not
- * be used with real data. AUTH_MODE=entra will validate the Entra ID JWT instead (pending).
+ * AUTH_MODE=entra validates the Bearer access token issued by Microsoft Entra ID: signature
+ * (tenant keys), issuer (our tenant only), audience (this API) and expiry. The role comes from
+ * the `roles` claim (App Roles) and the user id from `oid`.
+ * AUTH_MODE=demo trusts the X-Demo-Role and X-Demo-User headers sent by the frontend's demo
+ * login. It is NOT secure and must not be used with real data.
+ * Any other value fails closed (401).
  */
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
-  canActivate(context: ExecutionContext): boolean {
+  async canActivate(context: ExecutionContext): Promise<boolean> {
     const targets = [context.getHandler(), context.getClass()];
     if (this.reflector.getAllAndOverride<boolean>(PUBLIC_KEY, targets)) {
       return true;
@@ -56,12 +60,12 @@ export class RolesGuard implements CanActivate {
     const req = context
       .switchToHttp()
       .getRequest<Request & { actor?: Actor }>();
-    const actor = resolveActor(req);
+    const actor = await resolveActor(req);
     if (!actor) {
       throw new ProblemException(
         401,
         'No autenticado',
-        'Falta la identidad del usuario',
+        'Falta la identidad del usuario o el token no es válido',
       );
     }
     req.actor = actor;
@@ -77,10 +81,12 @@ export class RolesGuard implements CanActivate {
   }
 }
 
-function resolveActor(req: Request): Actor | null {
+async function resolveActor(req: Request): Promise<Actor | null> {
   const mode = process.env.AUTH_MODE ?? 'demo';
+  if (mode === 'entra') {
+    return actorFromEntraToken(req.header('Authorization'));
+  }
   if (mode !== 'demo') {
-    // Entra ID validation is not implemented yet: fail closed.
     return null;
   }
   const role = req.header('X-Demo-Role') as Role | undefined;
@@ -89,6 +95,53 @@ function resolveActor(req: Request): Actor | null {
     return null;
   }
   return { id: id.slice(0, 100), role };
+}
+
+let entraKeys: JWTVerifyGetKey | undefined;
+
+/** Replaces the tenant's signing keys (tests use a local key set). */
+export function setEntraKeysForTesting(keys: JWTVerifyGetKey | undefined) {
+  entraKeys = keys;
+}
+
+/**
+ * Validates an Entra ID access token. Accepts v1 and v2 tokens of our tenant
+ * (ENTRA_TENANT_ID) for this API (ENTRA_API_AUDIENCE, e.g. api://<client id>, or the client id).
+ * A user with several App Roles gets the most privileged one.
+ */
+async function actorFromEntraToken(
+  authorization: string | undefined,
+): Promise<Actor | null> {
+  const tenantId = process.env.ENTRA_TENANT_ID;
+  const audience = process.env.ENTRA_API_AUDIENCE;
+  const token = /^Bearer (.+)$/i.exec(authorization ?? '')?.[1];
+  if (!tenantId || !audience || !token) {
+    return null;
+  }
+  entraKeys ??= createRemoteJWKSet(
+    new URL(
+      `https://login.microsoftonline.com/${tenantId}/discovery/v2.0/keys`,
+    ),
+  );
+  try {
+    const { payload } = await jwtVerify(token, entraKeys, {
+      issuer: [
+        `https://login.microsoftonline.com/${tenantId}/v2.0`,
+        `https://sts.windows.net/${tenantId}/`,
+      ],
+      audience: audience.split(',').map((a) => a.trim()),
+      clockTolerance: 60,
+    });
+    const roles = Array.isArray(payload.roles) ? payload.roles : [];
+    const role = ROLES.find((r) => roles.includes(r));
+    const id = typeof payload.oid === 'string' ? payload.oid : payload.sub;
+    if (!role || !id || payload.tid !== tenantId) {
+      return null;
+    }
+    return { id, role };
+  } catch {
+    return null;
+  }
 }
 
 export const CurrentActor = createParamDecorator(
