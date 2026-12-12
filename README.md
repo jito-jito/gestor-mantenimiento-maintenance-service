@@ -17,8 +17,22 @@ Health checks: `GET /health/live` y `GET /health/ready` (verifica la base).
 
 ## Estado
 
-- Esqueleto desplegable: health checks, conexión a la base y esquema inicial (`users`).
-- Endpoints de negocio: pendientes según el plan de trabajo.
+| RF | Endpoints |
+| --- | --- |
+| RF-06 usuarios | `GET /v1/users/me`, `GET/POST /v1/users`, `GET/PUT/DELETE /v1/users/{id}` (DELETE = baja lógica) |
+| RF-02 incidencias | `GET/POST /v1/tickets`, `GET/PUT/DELETE /v1/tickets/{id}` (DELETE = cancelación), `POST …/{id}/assign`, `…/start`, `…/submit`, `…/approve`, `…/notifications/resend`, `GET …/{id}/history` |
+| RF-03 bitácoras | `GET/POST /v1/work-logs`, `GET/PUT/DELETE /v1/work-logs/{id}`, `GET …/{id}/revisions` |
+| RF-07 preventivo | `GET/POST /v1/preventive-plans`, `GET/PUT/DELETE /v1/preventive-plans/{id}`, `GET /v1/preventive-executions?from&to`, `GET/PUT /v1/preventive-executions/{id}` |
+| RF-04 reportes | `GET /v1/reports/summary?from&to`, `GET/POST /v1/reports`, `GET/PUT/DELETE /v1/reports/{id}`, `GET …/{id}/results` |
+| Avisos pendientes | `GET /v1/notice-requests?status=`, `POST /v1/notice-requests/{id}/retry` (ADMIN) |
+| Auditoría | `GET /v1/audit/tickets?entity=TICKET|WORK_LOG|PREVENTIVE|USER` (ADMIN y AUDITOR) |
+
+- **Máquina de estados de la incidencia:** OPEN → ASSIGNED → IN_PROGRESS → PENDING_APPROVAL → CLOSED; el rechazo vuelve a IN_PROGRESS; CANCELLED desde cualquier estado no terminal. Cada transición valida estado y `version` y escribe `ticket_history` en la misma transacción.
+- **Visibilidad:** el técnico ve las incidencias asignadas a él o reportadas por él (CP-07); el auditor lee todo.
+- **Activo:** al crear una incidencia, bitácora o plan se valida en Asset Service (`/internal/v1/assets/{id}`, timeout 2 s, circuit breaker). Si Asset no responde: 503 y no se crea nada.
+- **Avisos (arquitectura 6.4):** la solicitud se guarda en `notification_requests` con el cambio y se envía a Notification tras el commit. Si falla, un ciclo interno reintenta cada 60 s con espera de 1, 2, 4, 8 y 16 min; luego queda FAILED para reenvío manual.
+- **Preventivo sin job:** las ejecuciones se crean al guardar el plan y al consultar el calendario; OVERDUE se calcula al leer. El mismo ciclo pide los avisos de «vence mañana» y «vencida», una vez por ejecución.
+- **Usuarios:** un usuario se registra al primer uso (con el rol de su token) o lo registra un admin por correo; la baja es lógica y bloquea su acceso (403).
 
 ## Seguridad
 
