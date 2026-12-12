@@ -1,0 +1,174 @@
+import request from 'supertest';
+import { addDays, todayInChile } from '../src/common/dates.js';
+import { ADMIN, AUDITOR, TECH, TECH2, startTestApp } from './test-app.js';
+
+const ASSET = '11111111-1111-4111-8111-111111111111';
+
+describe('Maintenance Service /v1/work-logs (RF-03)', () => {
+  let ctx: Awaited<ReturnType<typeof startTestApp>>;
+  let ticket: { id: string };
+  beforeEach(async () => {
+    ctx = await startTestApp();
+    ctx.assets.add({ id: ASSET });
+    const tech = (await api().get('/v1/users/me').set(TECH)).body.id;
+    await api().get('/v1/users/me').set(TECH2);
+    ticket = (
+      await api()
+        .post('/v1/tickets')
+        .set(ADMIN)
+        .send({
+          title: 'Vibración',
+          description: 'Vibra al partir',
+          priority: 'NORMAL',
+          assetId: ASSET,
+        })
+    ).body;
+    await api()
+      .post(`/v1/tickets/${ticket.id}/assign`)
+      .set(ADMIN)
+      .send({ technicianId: tech, version: 1 });
+  });
+  afterEach(() => ctx.close());
+  const api = () => request(ctx.app.getHttpServer());
+  const logOnTicket = (headers = TECH) =>
+    api()
+      .post('/v1/work-logs')
+      .set(headers)
+      .send({
+        ticketId: ticket.id,
+        description: 'Revisé los pernos de anclaje',
+        minutesSpent: 30,
+      });
+
+  it('lets the assigned technician log work on the ticket; the asset comes from the ticket', async () => {
+    const log = (await logOnTicket().expect(201)).body;
+    expect(log).toMatchObject({
+      ticketId: ticket.id,
+      assetId: ASSET,
+      authorName: 'Luis Técnico',
+      version: 1,
+    });
+    const list = await api()
+      .get(`/v1/work-logs?ticketId=${ticket.id}`)
+      .set(AUDITOR)
+      .expect(200);
+    expect(list.body.total).toBe(1);
+  });
+
+  it('keeps every edit and the deactivation as revisions', async () => {
+    const log = (await logOnTicket()).body;
+    await api()
+      .put(`/v1/work-logs/${log.id}`)
+      .set(TECH)
+      .send({
+        description: 'Revisé y apreté los pernos',
+        minutesSpent: 45,
+        version: 1,
+      })
+      .expect(200);
+    await api()
+      .put(`/v1/work-logs/${log.id}`)
+      .set(TECH)
+      .send({ description: 'Otra', version: 1 })
+      .expect(409);
+    await api()
+      .delete(`/v1/work-logs/${log.id}`)
+      .set(TECH)
+      .send({ reason: 'Registro duplicado' })
+      .expect(204);
+    const revs = await api()
+      .get(`/v1/work-logs/${log.id}/revisions`)
+      .set(ADMIN)
+      .expect(200);
+    expect(
+      revs.body.map((r: { revision: number; operation: string }) => [
+        r.revision,
+        r.operation,
+      ]),
+    ).toEqual([
+      [1, 'CREATE'],
+      [2, 'UPDATE'],
+      [3, 'DEACTIVATE'],
+    ]);
+    expect(revs.body[0].description).toBe('Revisé los pernos de anclaje');
+    expect((await api().get('/v1/work-logs').set(ADMIN)).body.total).toBe(0);
+  });
+
+  it('does not let a technician log on a ticket that is not theirs, nor edit others’ logs', async () => {
+    await logOnTicket(TECH2).expect(403);
+    const log = (await logOnTicket()).body;
+    await api()
+      .put(`/v1/work-logs/${log.id}`)
+      .set(TECH2)
+      .send({ description: 'Hackeo', version: 1 })
+      .expect(403);
+    await api()
+      .post('/v1/work-logs')
+      .set(TECH)
+      .send({ assetId: ASSET, description: 'Sin incidencia' })
+      .expect(403);
+    await api()
+      .post('/v1/work-logs')
+      .set(AUDITOR)
+      .send({ assetId: ASSET, description: 'X' })
+      .expect(403);
+  });
+
+  it('requires a link and validates the asset for admin logs', async () => {
+    await api()
+      .post('/v1/work-logs')
+      .set(ADMIN)
+      .send({ description: 'Sin vínculo' })
+      .expect(400);
+    await api()
+      .post('/v1/work-logs')
+      .set(ADMIN)
+      .send({ assetId: ASSET, description: 'Inspección general' })
+      .expect(201);
+    await api()
+      .post('/v1/work-logs')
+      .set(ADMIN)
+      .send({
+        assetId: '22222222-2222-4222-8222-222222222222',
+        description: 'Inspección',
+      })
+      .expect(422);
+  });
+
+  it('links a log to a preventive execution assigned to the technician', async () => {
+    const tech = (await api().get('/v1/users/me').set(TECH)).body.id;
+    const today = todayInChile();
+    await api()
+      .post('/v1/preventive-plans')
+      .set(ADMIN)
+      .send({
+        name: 'Lubricación',
+        assetId: ASSET,
+        frequencyDays: 7,
+        startDate: today,
+        assignedTechnicianId: tech,
+      });
+    const [execution] = (
+      await api()
+        .get(`/v1/preventive-executions?from=${today}&to=${addDays(today, 1)}`)
+        .set(TECH)
+    ).body;
+    const log = await api()
+      .post('/v1/work-logs')
+      .set(TECH)
+      .send({
+        executionId: execution.id,
+        description: 'Lubricados los rodamientos',
+      })
+      .expect(201);
+    expect(log.body).toMatchObject({
+      executionId: execution.id,
+      assetId: ASSET,
+    });
+    await api()
+      .post('/v1/work-logs')
+      .set(TECH2)
+      .send({ executionId: execution.id, description: 'No es mía' })
+      .expect(403);
+  });
+});

@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  check,
   date,
   serial,
   unique,
@@ -271,6 +272,68 @@ export const preventiveHistory = maintenanceSchema.table(
 
 export type PlanRow = typeof preventivePlans.$inferSelect;
 export type ExecutionRow = typeof preventiveExecutions.$inferSelect;
+
+/**
+ * RF-03: work logs, linked to at least one of: asset, ticket, preventive execution.
+ * Editing or deactivating one keeps every previous text in work_log_revisions.
+ */
+export const workLogs = maintenanceSchema.table(
+  'work_logs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    assetId: uuid('asset_id'),
+    ticketId: uuid('ticket_id').references(() => tickets.id),
+    executionId: uuid('execution_id').references(() => preventiveExecutions.id),
+    authorId: uuid('author_id')
+      .notNull()
+      .references(() => users.id),
+    description: text('description').notNull(),
+    minutesSpent: integer('minutes_spent'),
+    isActive: boolean('is_active').notNull().default(true),
+    deactivationReason: text('deactivation_reason'),
+    version: integer('version').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    check(
+      'work_logs_has_link',
+      sql`${table.assetId} IS NOT NULL OR ${table.ticketId} IS NOT NULL OR ${table.executionId} IS NOT NULL`,
+    ),
+    index('work_logs_asset_idx').on(table.assetId),
+    index('work_logs_ticket_idx').on(table.ticketId),
+    index('work_logs_execution_idx').on(table.executionId),
+  ],
+);
+
+export const workLogRevisions = maintenanceSchema.table(
+  'work_log_revisions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    workLogId: uuid('work_log_id')
+      .notNull()
+      .references(() => workLogs.id),
+    revision: integer('revision').notNull(),
+    operation: historyOperation('operation').notNull(),
+    description: text('description').notNull(),
+    minutesSpent: integer('minutes_spent'),
+    changeData: jsonb('change_data').notNull(),
+    actorId: varchar('actor_id', { length: 100 }).notNull(),
+    requestId: varchar('request_id', { length: 100 }),
+    occurredAt: timestamp('occurred_at', { withTimezone: true })
+      .notNull()
+      .default(sql`now()`),
+  },
+  (table) => [
+    index('work_log_revisions_log_idx').on(table.workLogId, table.revision),
+  ],
+);
+
+export type WorkLogRow = typeof workLogs.$inferSelect;
 
 export const noticeStatus = maintenanceSchema.enum('notice_request_status', [
   'PENDING',
