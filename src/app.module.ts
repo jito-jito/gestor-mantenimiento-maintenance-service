@@ -11,6 +11,10 @@ import { DatabaseModule } from './db/database.module.js';
 import { HealthController } from './health/health.controller.js';
 import { ASSET_CLIENT, HttpAssetClient } from './integration/asset-client.js';
 import {
+  DIRECTORY_CLIENT,
+  directoryClientFactory,
+} from './integration/directory-client.js';
+import {
   HttpNotificationClient,
   NOTIFICATION_CLIENT,
 } from './integration/notification-client.js';
@@ -49,6 +53,7 @@ import { UsersService } from './users/users.service.js';
     ReportsService,
     { provide: ASSET_CLIENT, useClass: HttpAssetClient },
     { provide: NOTIFICATION_CLIENT, useClass: HttpNotificationClient },
+    { provide: DIRECTORY_CLIENT, useFactory: directoryClientFactory },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_FILTER, useClass: ProblemFilter },
     {

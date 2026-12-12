@@ -16,6 +16,10 @@ import {
   FakeAssetClient,
 } from '../src/integration/asset-client.js';
 import {
+  DIRECTORY_CLIENT,
+  FakeDirectoryClient,
+} from '../src/integration/directory-client.js';
+import {
   FakeNotificationClient,
   NOTIFICATION_CLIENT,
 } from '../src/integration/notification-client.js';
@@ -50,12 +54,14 @@ export async function startTestApp(): Promise<{
   app: INestApplication<App>;
   assets: FakeAssetClient;
   notifications: FakeNotificationClient;
+  directory: FakeDirectoryClient;
   db: ReturnType<typeof drizzle<typeof schema>>;
   close: () => Promise<void>;
 }> {
   process.env.NOTICE_LOOP = 'false';
   const assets = new FakeAssetClient();
   const notifications = new FakeNotificationClient();
+  const directory = new FakeDirectoryClient();
   const client = new PGlite();
   const db = drizzle(client, { schema });
   await migrate(db, MIGRATION_CONFIG);
@@ -68,6 +74,8 @@ export async function startTestApp(): Promise<{
     .useValue(assets)
     .overrideProvider(NOTIFICATION_CLIENT)
     .useValue(notifications)
+    .overrideProvider(DIRECTORY_CLIENT)
+    .useValue(directory)
     .compile();
   const app = moduleRef.createNestApplication<INestApplication<App>>();
   await app.init();
@@ -75,6 +83,7 @@ export async function startTestApp(): Promise<{
     app,
     assets,
     notifications,
+    directory,
     db,
     close: async () => {
       await app.close();

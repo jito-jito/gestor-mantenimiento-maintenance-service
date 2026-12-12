@@ -9,6 +9,11 @@ import { ProblemException } from '../common/problem.js';
 import type { Actor } from '../common/request-context.js';
 import { DATABASE, type Database } from '../db/database.module.js';
 import { userHistory, users, type UserRow } from '../db/schema.js';
+import {
+  DIRECTORY_CLIENT,
+  type DirectoryClient,
+  type DirectoryStatus,
+} from '../integration/directory-client.js';
 import type {
   CreateUserDto,
   ListUsersQuery,
@@ -22,10 +27,17 @@ import type {
  *
  * A user appears here when an admin registers their e-mail, or the first time they use the
  * API (just in time, with the role of their token). A deactivated user gets 403.
+ *
+ * With the directory integration on, registering a user also invites the e-mail to the
+ * tenant and assigns the App Role, and a role change moves the App Role, so the admin
+ * manages access from the platform. Entra ID is updated first: if it fails, nothing is saved.
  */
 @Injectable()
 export class UsersService {
-  constructor(@Inject(DATABASE) private readonly db: Database) {}
+  constructor(
+    @Inject(DATABASE) private readonly db: Database,
+    @Inject(DIRECTORY_CLIENT) private readonly directory: DirectoryClient,
+  ) {}
 
   /** The domain user behind the caller; creates or links it on the first call. */
   async current(actor: Actor): Promise<UserRow> {
@@ -142,29 +154,45 @@ export class UsersService {
     dto: CreateUserDto,
     actor: Actor,
     requestId: string,
-  ): Promise<UserRow> {
+  ): Promise<UserRow & { directory: DirectoryStatus }> {
+    const [taken] = await this.db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.email, dto.email));
+    if (taken)
+      throw new ProblemException(409, 'Ya existe un usuario con ese correo');
+    const directory = await this.directory.provision(
+      dto.email,
+      dto.displayName,
+      dto.role,
+    );
     try {
-      return await this.db.transaction(async (tx) => {
+      const row = await this.db.transaction(async (tx) => {
         const [row] = await tx
           .insert(users)
           .values({
             email: dto.email,
             displayName: dto.displayName,
             role: dto.role,
+            entraOid: directory.oid,
           })
           .returning();
         await tx.insert(userHistory).values({
           userId: row.id,
           operation: 'CREATE',
-          changeData: { after: row },
+          changeData: { after: row, directory: directory.status },
           actorId: actor.id,
           requestId,
         });
         return row;
       });
+      return { ...row, directory: directory.status };
     } catch (error) {
       if (isUniqueViolation(error)) {
-        throw new ProblemException(409, 'Ya existe un usuario con ese correo');
+        throw new ProblemException(
+          409,
+          'Ya existe un usuario con ese correo o esa cuenta de Entra ID',
+        );
       }
       throw error;
     }
@@ -176,6 +204,27 @@ export class UsersService {
     actor: Actor,
     requestId: string,
   ) {
+    const [current] = await this.db
+      .select()
+      .from(users)
+      .where(eq(users.id, id));
+    if (!current || !current.isActive) {
+      throw new ProblemException(
+        404,
+        'El usuario no existe o fue dado de baja',
+      );
+    }
+    if (current.version !== dto.version) {
+      throw new ProblemException(
+        409,
+        'Otra persona modificó este usuario',
+        `La versión enviada (${dto.version}) no es la actual (${current.version}).`,
+      );
+    }
+    if (current.role !== dto.role) {
+      // The App Role is what the token carries, so it moves first.
+      await this.directory.setRole(current.entraOid, current.email, dto.role);
+    }
     return this.db.transaction(async (tx) => {
       const [before] = await tx.select().from(users).where(eq(users.id, id));
       if (!before || !before.isActive) {

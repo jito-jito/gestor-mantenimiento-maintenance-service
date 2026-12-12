@@ -38,6 +38,18 @@ Health checks: `GET /health/live` y `GET /health/ready` (verifica la base).
 
 Con `AUTH_MODE=demo` el servicio confía en los headers `X-Demo-Role` y `X-Demo-User` del ingreso de demostración. **No es seguro**: no se usa con datos reales. Con `AUTH_MODE=entra` valida el access token de Entra ID (`Authorization: Bearer`): firma con las claves del tenant, emisor (`ENTRA_TENANT_ID`), audiencia (`ENTRA_API_AUDIENCE`) y vencimiento; el rol sale del claim `roles` y el usuario de `oid`. Sin token válido responde 401.
 
+### Usuarios conectados con Entra ID (RF-06)
+
+Con `DIRECTORY_PROVIDER=graph`, registrar un usuario en la plataforma (`POST /v1/users`) también lo da de alta en Entra ID:
+
+1. Busca en el tenant a alguien con ese correo. Si no existe, Entra ID le envía una **invitación por correo** (cuenta invitada; entra con su propio correo y nadie maneja contraseñas).
+2. Le asigna el App Role elegido (ADMIN, TECHNICIAN o AUDITOR) en la aplicación «Gestor Mantenimiento SPA».
+3. Guarda el usuario con su `entra_oid`, así queda enlazado cuando inicia sesión. La respuesta trae `directory`: `invited`, `existing` o `disabled`.
+
+Cambiar el rol (`PUT /v1/users/:id`) mueve el App Role en Entra ID. Entra ID se actualiza primero: si no responde, la API devuelve 503 y no guarda nada. La baja (`DELETE`) sigue siendo solo de la plataforma.
+
+Usa un registro aparte, «Gestor Mantenimiento Directorio», con credenciales de cliente y los permisos de aplicación de Microsoft Graph `User.Invite.All`, `User.Read.All`, `Application.Read.All` y `AppRoleAssignment.ReadWrite.All` (con consentimiento del administrador). El secreto va en SSM Parameter Store, nunca en el repo. Sin la variable, el servicio funciona como antes.
+
 ## Requisitos
 
 Node.js 24 o superior con **npm 11** (con npm 10 la instalación falla por las dependencias de Vite 8).

@@ -96,4 +96,130 @@ describe('Maintenance Service /v1/users (RF-06)', () => {
       .expect(403);
     await api().get('/v1/users').set(TECH).expect(403);
   });
+
+  describe('with the Entra ID integration on', () => {
+    beforeEach(() => {
+      ctx.directory.enabled = true;
+    });
+
+    it('invites the e-mail, assigns the role and links the account at sign-in', async () => {
+      const created = await api()
+        .post('/v1/users')
+        .set(ADMIN)
+        .send({
+          email: 'nuevo@gmail.com',
+          displayName: 'Nuevo Técnico',
+          role: 'TECHNICIAN',
+        })
+        .expect(201);
+      expect(created.body).toMatchObject({
+        email: 'nuevo@gmail.com',
+        role: 'TECHNICIAN',
+        entraOid: 'oid-nuevo@gmail.com',
+        directory: 'invited',
+      });
+      expect(ctx.directory.calls).toEqual([
+        { op: 'provision', email: 'nuevo@gmail.com', role: 'TECHNICIAN' },
+      ]);
+      const me = await api()
+        .get('/v1/users/me')
+        .set({
+          'X-Demo-Role': 'TECHNICIAN',
+          'X-Demo-User': 'oid-nuevo@gmail.com',
+          'X-Demo-Name': 'Nuevo',
+        })
+        .expect(200);
+      expect(me.body.id).toBe(created.body.id);
+    });
+
+    it('only assigns the role to a person already in the tenant', async () => {
+      ctx.directory.existing.add('ya@planta.cl');
+      const created = await api()
+        .post('/v1/users')
+        .set(ADMIN)
+        .send({
+          email: 'ya@planta.cl',
+          displayName: 'Ya Existe',
+          role: 'AUDITOR',
+        })
+        .expect(201);
+      expect(created.body.directory).toBe('existing');
+    });
+
+    it('saves nothing when Entra ID does not answer', async () => {
+      ctx.directory.failing = true;
+      const res = await api()
+        .post('/v1/users')
+        .set(ADMIN)
+        .send({
+          email: 'caido@planta.cl',
+          displayName: 'Caído',
+          role: 'AUDITOR',
+        })
+        .expect(503);
+      expect(res.body.title).toContain('Entra ID');
+      const list = await api().get('/v1/users?q=caido').set(ADMIN).expect(200);
+      expect(list.body.total).toBe(0);
+    });
+
+    it('does not call Entra ID for a duplicate e-mail', async () => {
+      await api()
+        .post('/v1/users')
+        .set(ADMIN)
+        .send({ email: 'dup@planta.cl', displayName: 'Dup', role: 'AUDITOR' })
+        .expect(201);
+      await api()
+        .post('/v1/users')
+        .set(ADMIN)
+        .send({ email: 'dup@planta.cl', displayName: 'Dup 2', role: 'AUDITOR' })
+        .expect(409);
+      expect(ctx.directory.calls).toHaveLength(1);
+    });
+
+    it('moves the App Role only when the role changes, and keeps it if Entra ID fails', async () => {
+      const u = (
+        await api()
+          .post('/v1/users')
+          .set(ADMIN)
+          .send({
+            email: 'rol@planta.cl',
+            displayName: 'Rol',
+            role: 'TECHNICIAN',
+          })
+          .expect(201)
+      ).body;
+      await api()
+        .put(`/v1/users/${u.id}`)
+        .set(ADMIN)
+        .send({ displayName: 'Rol Editado', role: 'TECHNICIAN', version: 1 })
+        .expect(200);
+      expect(
+        ctx.directory.calls.filter((c) => c.op === 'setRole'),
+      ).toHaveLength(0);
+
+      ctx.directory.failing = true;
+      await api()
+        .put(`/v1/users/${u.id}`)
+        .set(ADMIN)
+        .send({ displayName: 'Rol Editado', role: 'AUDITOR', version: 2 })
+        .expect(503);
+      expect((await api().get(`/v1/users/${u.id}`).set(ADMIN)).body.role).toBe(
+        'TECHNICIAN',
+      );
+
+      ctx.directory.failing = false;
+      const changed = await api()
+        .put(`/v1/users/${u.id}`)
+        .set(ADMIN)
+        .send({ displayName: 'Rol Editado', role: 'AUDITOR', version: 2 })
+        .expect(200);
+      expect(changed.body.role).toBe('AUDITOR');
+      expect(ctx.directory.calls.at(-1)).toEqual({
+        op: 'setRole',
+        email: 'rol@planta.cl',
+        role: 'AUDITOR',
+        oid: 'oid-rol@planta.cl',
+      });
+    });
+  });
 });
