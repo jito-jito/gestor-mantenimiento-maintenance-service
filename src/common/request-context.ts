@@ -100,6 +100,16 @@ export class RolesGuard implements CanActivate {
   }
 }
 
+/** The demo login sends the name URI-encoded (header values are ASCII). */
+function decodeHeader(value: string | undefined): string | undefined {
+  if (!value) return undefined;
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function isTrustedService(key: string | undefined): boolean {
   const expected = process.env.INTERNAL_API_KEY ?? '';
   if (!key || expected.length < 16) {
@@ -126,7 +136,7 @@ async function resolveActor(req: Request): Promise<Actor | null> {
   return {
     id: id.slice(0, 100),
     role,
-    name: req.header('X-Demo-Name')?.slice(0, 120) || undefined,
+    name: decodeHeader(req.header('X-Demo-Name'))?.slice(0, 120) || undefined,
     email: req.header('X-Demo-Email')?.slice(0, 200) || undefined,
   };
 }
