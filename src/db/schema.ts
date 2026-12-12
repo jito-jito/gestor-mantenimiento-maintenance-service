@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  serial,
   index,
   integer,
   jsonb,
@@ -67,6 +68,112 @@ export const userHistory = maintenanceSchema.table(
     index('user_history_user_idx').on(table.userId, table.occurredAt),
   ],
 );
+
+export const ticketPriority = maintenanceSchema.enum('ticket_priority', [
+  'NORMAL',
+  'URGENT',
+  'EMERGENCY',
+]);
+
+export const ticketStatus = maintenanceSchema.enum('ticket_status', [
+  'OPEN',
+  'ASSIGNED',
+  'IN_PROGRESS',
+  'PENDING_APPROVAL',
+  'CLOSED',
+  'CANCELLED',
+]);
+
+/**
+ * RF-02: incidents (tickets). asset_code and asset_name are copied when the ticket is created,
+ * so RF-04 reports do not call Asset Service. started_at = first move to IN_PROGRESS,
+ * resolved_at = approved closure (architecture 5.2).
+ */
+export const tickets = maintenanceSchema.table(
+  'tickets',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    number: serial('number').notNull().unique(),
+    title: varchar('title', { length: 150 }).notNull(),
+    description: text('description').notNull(),
+    priority: ticketPriority('priority').notNull(),
+    status: ticketStatus('status').notNull().default('OPEN'),
+    assetId: uuid('asset_id').notNull(),
+    assetCode: varchar('asset_code', { length: 30 }).notNull(),
+    assetName: varchar('asset_name', { length: 120 }).notNull(),
+    reportedById: uuid('reported_by_id')
+      .notNull()
+      .references(() => users.id),
+    assignedTechnicianId: uuid('assigned_technician_id').references(
+      () => users.id,
+    ),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    resolvedAt: timestamp('resolved_at', { withTimezone: true }),
+    cancellationReason: text('cancellation_reason'),
+    version: integer('version').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index('tickets_technician_status_idx').on(
+      table.assignedTechnicianId,
+      table.status,
+    ),
+    index('tickets_asset_created_idx').on(table.assetId, table.createdAt),
+  ],
+);
+
+export const approvalDecision = maintenanceSchema.enum('approval_decision', [
+  'APPROVED',
+  'REJECTED',
+]);
+
+/** Closure decisions of the admin (approve or reject), with the reason. */
+export const ticketApprovals = maintenanceSchema.table('ticket_approvals', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  ticketId: uuid('ticket_id')
+    .notNull()
+    .references(() => tickets.id),
+  decision: approvalDecision('decision').notNull(),
+  reason: text('reason'),
+  decidedById: uuid('decided_by_id')
+    .notNull()
+    .references(() => users.id),
+  decidedAt: timestamp('decided_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+/** Append-only history of every ticket change and transition. */
+export const ticketHistory = maintenanceSchema.table(
+  'ticket_history',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    ticketId: uuid('ticket_id')
+      .notNull()
+      .references(() => tickets.id),
+    action: varchar('action', { length: 40 }).notNull(),
+    fromStatus: ticketStatus('from_status'),
+    toStatus: ticketStatus('to_status'),
+    changeData: jsonb('change_data').notNull(),
+    actorId: varchar('actor_id', { length: 100 }).notNull(),
+    requestId: varchar('request_id', { length: 100 }),
+    occurredAt: timestamp('occurred_at', { withTimezone: true })
+      .notNull()
+      .default(sql`now()`),
+  },
+  (table) => [
+    index('ticket_history_ticket_idx').on(table.ticketId, table.occurredAt),
+  ],
+);
+
+export type TicketRow = typeof tickets.$inferSelect;
+export type TicketStatus = (typeof ticketStatus.enumValues)[number];
+export type TicketPriority = (typeof ticketPriority.enumValues)[number];
 
 export const noticeStatus = maintenanceSchema.enum('notice_request_status', [
   'PENDING',

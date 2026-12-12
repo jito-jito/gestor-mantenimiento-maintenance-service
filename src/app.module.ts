@@ -16,15 +16,23 @@ import {
 } from './integration/notification-client.js';
 import { NoticeOutboxService } from './notices/notice-outbox.service.js';
 import { NoticesController } from './notices/notices.controller.js';
+import { TicketsController } from './tickets/tickets.controller.js';
+import { TicketsService } from './tickets/tickets.service.js';
 import { UsersController } from './users/users.controller.js';
 import { UsersService } from './users/users.service.js';
 
 @Module({
   imports: [DatabaseModule],
-  controllers: [HealthController, UsersController, NoticesController],
+  controllers: [
+    HealthController,
+    UsersController,
+    NoticesController,
+    TicketsController,
+  ],
   providers: [
     UsersService,
     NoticeOutboxService,
+    TicketsService,
     { provide: ASSET_CLIENT, useClass: HttpAssetClient },
     { provide: NOTIFICATION_CLIENT, useClass: HttpNotificationClient },
     { provide: APP_GUARD, useClass: RolesGuard },
