@@ -68,5 +68,51 @@ export const userHistory = maintenanceSchema.table(
   ],
 );
 
+export const noticeStatus = maintenanceSchema.enum('notice_request_status', [
+  'PENDING',
+  'DELIVERED',
+  'FAILED',
+]);
+
+/**
+ * Notice requests waiting to reach Notification Service (architecture 6.4). Written in the
+ * same transaction as the change that causes them, then sent by REST; failures are retried
+ * with backoff (1, 2, 4, 8, 16 min) and end FAILED after 5 attempts.
+ * request_key is the idempotency key: Notification never creates two notices for one key.
+ */
+export const noticeRequests = maintenanceSchema.table(
+  'notification_requests',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    requestKey: varchar('request_key', { length: 150 }).notNull().unique(),
+    notificationType: varchar('notification_type', { length: 80 }).notNull(),
+    referenceType: varchar('reference_type', { length: 40 }).notNull(),
+    referenceId: uuid('reference_id').notNull(),
+    recipientUserId: uuid('recipient_user_id').notNull(),
+    payload: jsonb('payload').notNull(),
+    status: noticeStatus('status').notNull().default('PENDING'),
+    attempts: integer('attempts').notNull().default(0),
+    nextAttemptAt: timestamp('next_attempt_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastError: text('last_error'),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    deliveredAt: timestamp('delivered_at', { withTimezone: true }),
+  },
+  (table) => [
+    index('notification_requests_due_idx').on(
+      table.status,
+      table.nextAttemptAt,
+    ),
+    index('notification_requests_reference_idx').on(
+      table.referenceType,
+      table.referenceId,
+    ),
+  ],
+);
+
+export type NoticeRequestRow = typeof noticeRequests.$inferSelect;
 export type UserRow = typeof users.$inferSelect;
 export type Role = (typeof userRole.enumValues)[number];

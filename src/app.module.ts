@@ -9,14 +9,24 @@ import { ProblemFilter } from './common/problem.js';
 import { RequestIdMiddleware, RolesGuard } from './common/request-context.js';
 import { DatabaseModule } from './db/database.module.js';
 import { HealthController } from './health/health.controller.js';
+import { ASSET_CLIENT, HttpAssetClient } from './integration/asset-client.js';
+import {
+  HttpNotificationClient,
+  NOTIFICATION_CLIENT,
+} from './integration/notification-client.js';
+import { NoticeOutboxService } from './notices/notice-outbox.service.js';
+import { NoticesController } from './notices/notices.controller.js';
 import { UsersController } from './users/users.controller.js';
 import { UsersService } from './users/users.service.js';
 
 @Module({
   imports: [DatabaseModule],
-  controllers: [HealthController, UsersController],
+  controllers: [HealthController, UsersController, NoticesController],
   providers: [
     UsersService,
+    NoticeOutboxService,
+    { provide: ASSET_CLIENT, useClass: HttpAssetClient },
+    { provide: NOTIFICATION_CLIENT, useClass: HttpNotificationClient },
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_FILTER, useClass: ProblemFilter },
     {

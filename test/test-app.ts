@@ -11,6 +11,14 @@ import {
   PG_POOL,
 } from '../src/db/database.module.js';
 import * as schema from '../src/db/schema.js';
+import {
+  ASSET_CLIENT,
+  FakeAssetClient,
+} from '../src/integration/asset-client.js';
+import {
+  FakeNotificationClient,
+  NOTIFICATION_CLIENT,
+} from '../src/integration/notification-client.js';
 
 export const ADMIN = {
   'X-Demo-Role': 'ADMIN',
@@ -40,8 +48,14 @@ export const AUDITOR = {
 /** The whole service on an in-memory PostgreSQL (PGlite) with the real migrations. */
 export async function startTestApp(): Promise<{
   app: INestApplication<App>;
+  assets: FakeAssetClient;
+  notifications: FakeNotificationClient;
+  db: ReturnType<typeof drizzle<typeof schema>>;
   close: () => Promise<void>;
 }> {
+  process.env.NOTICE_LOOP = 'false';
+  const assets = new FakeAssetClient();
+  const notifications = new FakeNotificationClient();
   const client = new PGlite();
   const db = drizzle(client, { schema });
   await migrate(db, MIGRATION_CONFIG);
@@ -50,11 +64,18 @@ export async function startTestApp(): Promise<{
     .useValue({ end: async () => undefined })
     .overrideProvider(DATABASE)
     .useValue(db)
+    .overrideProvider(ASSET_CLIENT)
+    .useValue(assets)
+    .overrideProvider(NOTIFICATION_CLIENT)
+    .useValue(notifications)
     .compile();
   const app = moduleRef.createNestApplication<INestApplication<App>>();
   await app.init();
   return {
     app,
+    assets,
+    notifications,
+    db,
     close: async () => {
       await app.close();
       await client.close();
