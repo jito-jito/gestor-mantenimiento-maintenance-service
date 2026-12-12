@@ -1,7 +1,11 @@
+import { sql } from 'drizzle-orm';
 import {
   boolean,
+  index,
   integer,
+  jsonb,
   pgSchema,
+  text,
   timestamp,
   uuid,
   varchar,
@@ -27,6 +31,7 @@ export const users = maintenanceSchema.table('users', {
   displayName: varchar('display_name', { length: 120 }).notNull(),
   role: userRole('role').notNull(),
   isActive: boolean('is_active').notNull().default(true),
+  deactivationReason: text('deactivation_reason'),
   version: integer('version').notNull().default(1),
   createdAt: timestamp('created_at', { withTimezone: true })
     .notNull()
@@ -35,3 +40,33 @@ export const users = maintenanceSchema.table('users', {
     .notNull()
     .defaultNow(),
 });
+
+export const historyOperation = maintenanceSchema.enum('history_operation', [
+  'CREATE',
+  'UPDATE',
+  'DEACTIVATE',
+]);
+
+/** Append-only history of users (RF-06), written in the same transaction as the change. */
+export const userHistory = maintenanceSchema.table(
+  'user_history',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id),
+    operation: historyOperation('operation').notNull(),
+    changeData: jsonb('change_data').notNull(),
+    actorId: varchar('actor_id', { length: 100 }).notNull(),
+    requestId: varchar('request_id', { length: 100 }),
+    occurredAt: timestamp('occurred_at', { withTimezone: true })
+      .notNull()
+      .default(sql`now()`),
+  },
+  (table) => [
+    index('user_history_user_idx').on(table.userId, table.occurredAt),
+  ],
+);
+
+export type UserRow = typeof users.$inferSelect;
+export type Role = (typeof userRole.enumValues)[number];

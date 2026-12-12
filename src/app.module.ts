@@ -9,11 +9,14 @@ import { ProblemFilter } from './common/problem.js';
 import { RequestIdMiddleware, RolesGuard } from './common/request-context.js';
 import { DatabaseModule } from './db/database.module.js';
 import { HealthController } from './health/health.controller.js';
+import { UsersController } from './users/users.controller.js';
+import { UsersService } from './users/users.service.js';
 
 @Module({
   imports: [DatabaseModule],
-  controllers: [HealthController],
+  controllers: [HealthController, UsersController],
   providers: [
+    UsersService,
     { provide: APP_GUARD, useClass: RolesGuard },
     { provide: APP_FILTER, useClass: ProblemFilter },
     {
