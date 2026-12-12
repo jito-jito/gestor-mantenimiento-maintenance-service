@@ -108,6 +108,28 @@ describe('Maintenance Service /v1/work-logs (RF-03)', () => {
       .expect(403);
   });
 
+  it('DEF-02: closes the technician log once the incident is sent for approval', async () => {
+    const log = (await logOnTicket().expect(201)).body;
+    await api()
+      .post(`/v1/tickets/${ticket.id}/start`)
+      .set(TECH)
+      .send({ version: 2 })
+      .expect(200);
+    await api()
+      .post(`/v1/tickets/${ticket.id}/submit`)
+      .set(TECH)
+      .send({ version: 3 })
+      .expect(200);
+    const late = await logOnTicket().expect(422);
+    expect(late.body.title).toContain('asignada o en curso');
+    await api()
+      .put(`/v1/work-logs/${log.id}`)
+      .set(TECH)
+      .send({ description: 'Cambio tardío', version: 1 })
+      .expect(422);
+    await logOnTicket(ADMIN).expect(201);
+  });
+
   it('requires a link and validates the asset for admin logs', async () => {
     await api()
       .post('/v1/work-logs')

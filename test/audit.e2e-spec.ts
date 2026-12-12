@@ -11,15 +11,12 @@ describe('Maintenance Service /v1/audit/tickets', () => {
     ctx.assets.add({ id: '11111111-1111-4111-8111-111111111111' });
     await api().get('/v1/users/me').set(ADMIN);
     const t = (
-      await api()
-        .post('/v1/tickets')
-        .set(ADMIN)
-        .send({
-          title: 'Ruido',
-          description: 'Ruido raro',
-          priority: 'NORMAL',
-          assetId: '11111111-1111-4111-8111-111111111111',
-        })
+      await api().post('/v1/tickets').set(ADMIN).send({
+        title: 'Ruido',
+        description: 'Ruido raro',
+        priority: 'NORMAL',
+        assetId: '11111111-1111-4111-8111-111111111111',
+      })
     ).body;
     const all = await api().get('/v1/audit/tickets').set(AUDITOR).expect(200);
     expect(all.body.items[0]).toMatchObject({

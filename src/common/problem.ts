@@ -72,17 +72,14 @@ export class ProblemFilter implements ExceptionFilter {
       );
     }
 
-    res
-      .status(status)
-      .type('application/problem+json')
-      .json({
-        type: 'about:blank',
-        title,
-        status,
-        detail,
-        errors,
-        instance: req.originalUrl,
-        requestId,
-      });
+    res.status(status).type('application/problem+json').json({
+      type: 'about:blank',
+      title,
+      status,
+      detail,
+      errors,
+      instance: req.originalUrl,
+      requestId,
+    });
   }
 }

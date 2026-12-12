@@ -11,6 +11,7 @@ import {
   users,
   workLogRevisions,
   workLogs,
+  type TicketStatus,
   type UserRow,
   type WorkLogRow,
 } from '../db/schema.js';
@@ -128,6 +129,7 @@ export class WorkLogsService {
           'La incidencia está cerrada o cancelada',
         );
       }
+      assertTechnicianCanLog(me, t.status);
       assetId ??= t.assetId;
     }
     if (dto.executionId) {
@@ -277,6 +279,13 @@ export class WorkLogsService {
         'Solo el autor o un administrador puede modificar esta bitácora',
       );
     }
+    if (before.ticketId) {
+      const [t] = await this.db
+        .select({ status: tickets.status })
+        .from(tickets)
+        .where(eq(tickets.id, before.ticketId));
+      if (t) assertTechnicianCanLog(me, t.status);
+    }
     return { me, before };
   }
 
@@ -329,5 +338,25 @@ export class WorkLogsService {
       inArray(workLogs.ticketId, myTickets),
       inArray(workLogs.executionId, myExecutions),
     )!;
+  }
+}
+
+/**
+ * DEF-02: once the technician sends the incident for approval, the work log is what the admin
+ * reviews, so the technician writes or edits it only while the incident is assigned or in
+ * progress. An admin can still add notes until it is closed.
+ */
+const TECHNICIAN_LOG_STATUSES: readonly TicketStatus[] = [
+  'ASSIGNED',
+  'IN_PROGRESS',
+];
+
+function assertTechnicianCanLog(me: UserRow, status: TicketStatus): void {
+  if (me.role === 'TECHNICIAN' && !TECHNICIAN_LOG_STATUSES.includes(status)) {
+    throw new ProblemException(
+      422,
+      'La bitácora de la incidencia se registra mientras está asignada o en curso',
+      'Después de enviarla a aprobación, solo un administrador puede agregar notas.',
+    );
   }
 }
