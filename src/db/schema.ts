@@ -335,6 +335,40 @@ export const workLogRevisions = maintenanceSchema.table(
 
 export type WorkLogRow = typeof workLogs.$inferSelect;
 
+export const reportType = maintenanceSchema.enum('report_type', [
+  'FAILURES_BY_ASSET',
+  'AVG_RESPONSE_TIME',
+  'AVG_REPAIR_TIME',
+  'TICKETS_BY_STATUS',
+  'PREVENTIVE_COMPLIANCE',
+]);
+
+/**
+ * RF-04: saved report definitions. Results are computed on request with read-only queries
+ * over tickets and executions (no Asset Service calls: tickets keep asset code and name).
+ */
+export const reportDefinitions = maintenanceSchema.table('report_definitions', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: varchar('name', { length: 150 }).notNull(),
+  type: reportType('type').notNull(),
+  params: jsonb('params').notNull(),
+  ownerId: uuid('owner_id')
+    .notNull()
+    .references(() => users.id),
+  isActive: boolean('is_active').notNull().default(true),
+  deactivationReason: text('deactivation_reason'),
+  version: integer('version').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+export type ReportRow = typeof reportDefinitions.$inferSelect;
+export type ReportType = (typeof reportType.enumValues)[number];
+
 export const noticeStatus = maintenanceSchema.enum('notice_request_status', [
   'PENDING',
   'DELIVERED',

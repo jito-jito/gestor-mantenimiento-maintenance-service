@@ -22,6 +22,8 @@ import { TicketsController } from './tickets/tickets.controller.js';
 import { TicketsService } from './tickets/tickets.service.js';
 import { WorkLogsController } from './work-logs/work-logs.controller.js';
 import { WorkLogsService } from './work-logs/work-logs.service.js';
+import { ReportsController } from './reports/reports.controller.js';
+import { ReportsService } from './reports/reports.service.js';
 import { UsersController } from './users/users.controller.js';
 import { UsersService } from './users/users.service.js';
 
@@ -34,6 +36,7 @@ import { UsersService } from './users/users.service.js';
     TicketsController,
     PreventiveController,
     WorkLogsController,
+    ReportsController,
   ],
   providers: [
     UsersService,
@@ -41,6 +44,7 @@ import { UsersService } from './users/users.service.js';
     TicketsService,
     PreventiveService,
     WorkLogsService,
+    ReportsService,
     { provide: ASSET_CLIENT, useClass: HttpAssetClient },
     { provide: NOTIFICATION_CLIENT, useClass: HttpNotificationClient },
     { provide: APP_GUARD, useClass: RolesGuard },

@@ -13,15 +13,12 @@ describe('Maintenance Service /v1/work-logs (RF-03)', () => {
     const tech = (await api().get('/v1/users/me').set(TECH)).body.id;
     await api().get('/v1/users/me').set(TECH2);
     ticket = (
-      await api()
-        .post('/v1/tickets')
-        .set(ADMIN)
-        .send({
-          title: 'Vibración',
-          description: 'Vibra al partir',
-          priority: 'NORMAL',
-          assetId: ASSET,
-        })
+      await api().post('/v1/tickets').set(ADMIN).send({
+        title: 'Vibración',
+        description: 'Vibra al partir',
+        priority: 'NORMAL',
+        assetId: ASSET,
+      })
     ).body;
     await api()
       .post(`/v1/tickets/${ticket.id}/assign`)
@@ -31,14 +28,11 @@ describe('Maintenance Service /v1/work-logs (RF-03)', () => {
   afterEach(() => ctx.close());
   const api = () => request(ctx.app.getHttpServer());
   const logOnTicket = (headers = TECH) =>
-    api()
-      .post('/v1/work-logs')
-      .set(headers)
-      .send({
-        ticketId: ticket.id,
-        description: 'Revisé los pernos de anclaje',
-        minutesSpent: 30,
-      });
+    api().post('/v1/work-logs').set(headers).send({
+      ticketId: ticket.id,
+      description: 'Revisé los pernos de anclaje',
+      minutesSpent: 30,
+    });
 
   it('lets the assigned technician log work on the ticket; the asset comes from the ticket', async () => {
     const log = (await logOnTicket().expect(201)).body;
@@ -138,16 +132,13 @@ describe('Maintenance Service /v1/work-logs (RF-03)', () => {
   it('links a log to a preventive execution assigned to the technician', async () => {
     const tech = (await api().get('/v1/users/me').set(TECH)).body.id;
     const today = todayInChile();
-    await api()
-      .post('/v1/preventive-plans')
-      .set(ADMIN)
-      .send({
-        name: 'Lubricación',
-        assetId: ASSET,
-        frequencyDays: 7,
-        startDate: today,
-        assignedTechnicianId: tech,
-      });
+    await api().post('/v1/preventive-plans').set(ADMIN).send({
+      name: 'Lubricación',
+      assetId: ASSET,
+      frequencyDays: 7,
+      startDate: today,
+      assignedTechnicianId: tech,
+    });
     const [execution] = (
       await api()
         .get(`/v1/preventive-executions?from=${today}&to=${addDays(today, 1)}`)
