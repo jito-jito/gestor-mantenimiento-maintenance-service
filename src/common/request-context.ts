@@ -9,7 +9,7 @@ import {
 import { Reflector } from '@nestjs/core';
 import type { NextFunction, Request, Response } from 'express';
 import { createRemoteJWKSet, jwtVerify, type JWTVerifyGetKey } from 'jose';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { ProblemException } from './problem.js';
 
 export type Role = 'ADMIN' | 'TECHNICIAN' | 'AUDITOR';
@@ -18,6 +18,9 @@ const ROLES: Role[] = ['ADMIN', 'TECHNICIAN', 'AUDITOR'];
 export interface Actor {
   id: string;
   role: Role;
+  /** Display name and e-mail, when the identity provides them (Entra ID token or demo login). */
+  name?: string;
+  email?: string;
 }
 
 /** Keeps the caller's X-Request-Id (or creates one) and returns it in the response. */
@@ -37,6 +40,12 @@ export const ROLES_KEY = 'roles';
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
 export const PUBLIC_KEY = 'public';
 export const Public = () => SetMetadata(PUBLIC_KEY, true);
+export const INTERNAL_KEY = 'internal';
+/**
+ * Service-to-service route (/internal/v1/...). Only callers that send X-Internal-Key with the
+ * shared INTERNAL_API_KEY get through; user tokens are not accepted. Nginx never publishes /internal.
+ */
+export const Internal = () => SetMetadata(INTERNAL_KEY, true);
 
 /**
  * Resolves the caller and applies role-based access.
@@ -60,6 +69,16 @@ export class RolesGuard implements CanActivate {
     const req = context
       .switchToHttp()
       .getRequest<Request & { actor?: Actor }>();
+    if (this.reflector.getAllAndOverride<boolean>(INTERNAL_KEY, targets)) {
+      if (!isTrustedService(req.header('X-Internal-Key'))) {
+        throw new ProblemException(
+          401,
+          'No autenticado',
+          'Ruta interna: falta la clave de servicio',
+        );
+      }
+      return true;
+    }
     const actor = await resolveActor(req);
     if (!actor) {
       throw new ProblemException(
@@ -81,6 +100,16 @@ export class RolesGuard implements CanActivate {
   }
 }
 
+function isTrustedService(key: string | undefined): boolean {
+  const expected = process.env.INTERNAL_API_KEY ?? '';
+  if (!key || expected.length < 16) {
+    return false;
+  }
+  const a = Buffer.from(key);
+  const b = Buffer.from(expected);
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+
 async function resolveActor(req: Request): Promise<Actor | null> {
   const mode = process.env.AUTH_MODE ?? 'demo';
   if (mode === 'entra') {
@@ -94,7 +123,12 @@ async function resolveActor(req: Request): Promise<Actor | null> {
   if (!role || !ROLES.includes(role) || !id) {
     return null;
   }
-  return { id: id.slice(0, 100), role };
+  return {
+    id: id.slice(0, 100),
+    role,
+    name: req.header('X-Demo-Name')?.slice(0, 120) || undefined,
+    email: req.header('X-Demo-Email')?.slice(0, 200) || undefined,
+  };
 }
 
 let entraKeys: JWTVerifyGetKey | undefined;
@@ -138,7 +172,11 @@ async function actorFromEntraToken(
     if (!role || !id || payload.tid !== tenantId) {
       return null;
     }
-    return { id, role };
+    const email = [payload.email, payload.preferred_username, payload.upn].find(
+      (v): v is string => typeof v === 'string',
+    );
+    const name = typeof payload.name === 'string' ? payload.name : undefined;
+    return { id, role, name, email };
   } catch {
     return null;
   }

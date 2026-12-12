@@ -2,6 +2,7 @@ import { ExecutionContext } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { SignJWT, createLocalJWKSet, exportJWK, generateKeyPair } from 'jose';
 import {
+  INTERNAL_KEY,
   PUBLIC_KEY,
   ROLES_KEY,
   RolesGuard,
@@ -19,6 +20,7 @@ function contextWith(
   const handler = () => undefined;
   Reflect.defineMetadata(ROLES_KEY, metadata[ROLES_KEY], handler);
   Reflect.defineMetadata(PUBLIC_KEY, metadata[PUBLIC_KEY], handler);
+  Reflect.defineMetadata(INTERNAL_KEY, metadata[INTERNAL_KEY], handler);
   const ctx = {
     getHandler: () => handler,
     getClass: () => class {},
@@ -134,7 +136,7 @@ describe('RolesGuard (AUTH_MODE=entra)', () => {
       ['TECHNICIAN'],
     );
     await expect(guard.canActivate(ctx)).resolves.toBe(true);
-    expect(req.actor).toEqual({ id: 'user-1', role: 'TECHNICIAN' });
+    expect(req.actor).toMatchObject({ id: 'user-1', role: 'TECHNICIAN' });
   });
 
   it('accepts v2 tokens (issuer login.microsoftonline.com/.../v2.0)', async () => {
@@ -185,6 +187,33 @@ describe('RolesGuard (AUTH_MODE=entra)', () => {
       { 'X-Demo-Role': 'ADMIN', 'X-Demo-User': 'u1' },
       { [ROLES_KEY]: ['ADMIN'] },
     );
+    await expect(guard.canActivate(ctx)).rejects.toMatchObject({ status: 401 });
+  });
+});
+
+describe('RolesGuard (@Internal routes)', () => {
+  beforeAll(() => (process.env.INTERNAL_API_KEY = 'a-long-shared-service-key'));
+  afterAll(() => delete process.env.INTERNAL_API_KEY);
+
+  it('accepts the shared service key', async () => {
+    const { ctx } = contextWith(
+      { 'X-Internal-Key': 'a-long-shared-service-key' },
+      { [INTERNAL_KEY]: true },
+    );
+    await expect(guard.canActivate(ctx)).resolves.toBe(true);
+  });
+
+  it.each([
+    ['without key', {}],
+    ['with a wrong key', { 'X-Internal-Key': 'a-long-shared-service-kez' }],
+    [
+      'with a user identity only',
+      { 'X-Demo-Role': 'ADMIN', 'X-Demo-User': 'u1' },
+    ],
+  ])('rejects a call %s (401)', async (_, headers) => {
+    const { ctx } = contextWith(headers as Record<string, string>, {
+      [INTERNAL_KEY]: true,
+    });
     await expect(guard.canActivate(ctx)).rejects.toMatchObject({ status: 401 });
   });
 });
