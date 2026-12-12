@@ -1,7 +1,9 @@
 import { sql } from 'drizzle-orm';
 import {
   boolean,
+  date,
   serial,
+  unique,
   index,
   integer,
   jsonb,
@@ -174,6 +176,101 @@ export const ticketHistory = maintenanceSchema.table(
 export type TicketRow = typeof tickets.$inferSelect;
 export type TicketStatus = (typeof ticketStatus.enumValues)[number];
 export type TicketPriority = (typeof ticketPriority.enumValues)[number];
+
+/**
+ * RF-07: preventive maintenance plans. Executions are created when the plan is saved (and
+ * extended when the calendar is queried); there is no scheduled job (architecture v2.5).
+ */
+export const preventivePlans = maintenanceSchema.table('preventive_plans', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: varchar('name', { length: 150 }).notNull(),
+  description: text('description'),
+  assetId: uuid('asset_id').notNull(),
+  assetCode: varchar('asset_code', { length: 30 }).notNull(),
+  assetName: varchar('asset_name', { length: 120 }).notNull(),
+  frequencyDays: integer('frequency_days').notNull(),
+  startDate: date('start_date', { mode: 'string' }).notNull(),
+  assignedTechnicianId: uuid('assigned_technician_id')
+    .notNull()
+    .references(() => users.id),
+  isActive: boolean('is_active').notNull().default(true),
+  cancellationReason: text('cancellation_reason'),
+  version: integer('version').notNull().default(1),
+  createdAt: timestamp('created_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+  updatedAt: timestamp('updated_at', { withTimezone: true })
+    .notNull()
+    .defaultNow(),
+});
+
+/** OVERDUE is not stored: it is computed when queried (PLANNED or IN_PROGRESS past its date). */
+export const executionStatus = maintenanceSchema.enum('execution_status', [
+  'PLANNED',
+  'IN_PROGRESS',
+  'DONE',
+  'CANCELLED',
+]);
+
+export const preventiveExecutions = maintenanceSchema.table(
+  'preventive_executions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    planId: uuid('plan_id')
+      .notNull()
+      .references(() => preventivePlans.id),
+    scheduledFor: date('scheduled_for', { mode: 'string' }).notNull(),
+    status: executionStatus('status').notNull().default('PLANNED'),
+    technicianId: uuid('technician_id')
+      .notNull()
+      .references(() => users.id),
+    startedAt: timestamp('started_at', { withTimezone: true }),
+    completedAt: timestamp('completed_at', { withTimezone: true }),
+    notes: text('notes'),
+    version: integer('version').notNull().default(1),
+    createdAt: timestamp('created_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp('updated_at', { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    unique('preventive_executions_plan_date_uq').on(
+      table.planId,
+      table.scheduledFor,
+    ),
+    index('preventive_executions_date_idx').on(
+      table.scheduledFor,
+      table.status,
+    ),
+  ],
+);
+
+/** Append-only history of plans and executions. */
+export const preventiveHistory = maintenanceSchema.table(
+  'preventive_history',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    planId: uuid('plan_id')
+      .notNull()
+      .references(() => preventivePlans.id),
+    executionId: uuid('execution_id').references(() => preventiveExecutions.id),
+    action: varchar('action', { length: 40 }).notNull(),
+    changeData: jsonb('change_data').notNull(),
+    actorId: varchar('actor_id', { length: 100 }).notNull(),
+    requestId: varchar('request_id', { length: 100 }),
+    occurredAt: timestamp('occurred_at', { withTimezone: true })
+      .notNull()
+      .default(sql`now()`),
+  },
+  (table) => [
+    index('preventive_history_plan_idx').on(table.planId, table.occurredAt),
+  ],
+);
+
+export type PlanRow = typeof preventivePlans.$inferSelect;
+export type ExecutionRow = typeof preventiveExecutions.$inferSelect;
 
 export const noticeStatus = maintenanceSchema.enum('notice_request_status', [
   'PENDING',

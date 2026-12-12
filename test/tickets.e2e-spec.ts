@@ -13,15 +13,12 @@ describe('Maintenance Service /v1/tickets (RF-02)', () => {
   const api = () => request(ctx.app.getHttpServer());
 
   const create = (headers = ADMIN, priority = 'NORMAL') =>
-    api()
-      .post('/v1/tickets')
-      .set(headers)
-      .send({
-        title: 'Fuga de aceite',
-        description: 'Pierde aceite por el sello',
-        priority,
-        assetId: ASSET,
-      });
+    api().post('/v1/tickets').set(headers).send({
+      title: 'Fuga de aceite',
+      description: 'Pierde aceite por el sello',
+      priority,
+      assetId: ASSET,
+    });
   const techId = async (h = TECH) =>
     (await api().get('/v1/users/me').set(h)).body.id;
 

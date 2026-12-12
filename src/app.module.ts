@@ -16,6 +16,8 @@ import {
 } from './integration/notification-client.js';
 import { NoticeOutboxService } from './notices/notice-outbox.service.js';
 import { NoticesController } from './notices/notices.controller.js';
+import { PreventiveController } from './preventive/preventive.controller.js';
+import { PreventiveService } from './preventive/preventive.service.js';
 import { TicketsController } from './tickets/tickets.controller.js';
 import { TicketsService } from './tickets/tickets.service.js';
 import { UsersController } from './users/users.controller.js';
@@ -28,11 +30,13 @@ import { UsersService } from './users/users.service.js';
     UsersController,
     NoticesController,
     TicketsController,
+    PreventiveController,
   ],
   providers: [
     UsersService,
     NoticeOutboxService,
     TicketsService,
+    PreventiveService,
     { provide: ASSET_CLIENT, useClass: HttpAssetClient },
     { provide: NOTIFICATION_CLIENT, useClass: HttpNotificationClient },
     { provide: APP_GUARD, useClass: RolesGuard },
