@@ -130,7 +130,7 @@ export class WorkLogsService {
         );
       }
       assertTechnicianCanLog(me, t.status);
-      assetId ??= t.assetId;
+      assetId = sameAsset(assetId, t.assetId, 'la incidencia');
     }
     if (dto.executionId) {
       const [e] = await this.db
@@ -146,7 +146,7 @@ export class WorkLogsService {
           'Solo puedes registrar bitácoras en ejecuciones asignadas a ti',
         );
       }
-      assetId ??= e.assetId;
+      assetId = sameAsset(assetId, e.assetId, 'la ejecución preventiva');
     }
     if (!dto.ticketId && !dto.executionId) {
       if (me.role === 'TECHNICIAN') {
@@ -359,4 +359,24 @@ function assertTechnicianCanLog(me: UserRow, status: TicketStatus): void {
       'Después de enviarla a aprobación, solo un administrador puede agregar notas.',
     );
   }
+}
+
+/**
+ * The asset of a work log comes from what it is about (H05): a ticket or an execution fixes
+ * it, and every reference sent must point to that same asset, or the log would show up in the
+ * history of the wrong equipment.
+ */
+function sameAsset(
+  current: string | undefined,
+  fromReference: string,
+  reference: string,
+): string {
+  if (current && current !== fromReference) {
+    throw new ProblemException(
+      422,
+      'La bitácora mezcla equipos distintos',
+      `El activo indicado no es el de ${reference}.`,
+    );
+  }
+  return fromReference;
 }

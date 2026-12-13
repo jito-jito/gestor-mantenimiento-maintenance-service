@@ -184,4 +184,55 @@ describe('Maintenance Service /v1/work-logs (RF-03)', () => {
       .send({ executionId: execution.id, description: 'No es mía' })
       .expect(403);
   });
+
+  it('H05: rejects a log whose references point to different equipment', async () => {
+    const OTHER = '33333333-3333-4333-8333-333333333333';
+    ctx.assets.add({ id: OTHER });
+    // An asset that is not the ticket's.
+    const mixed = await api()
+      .post('/v1/work-logs')
+      .set(TECH)
+      .send({ ticketId: ticket.id, assetId: OTHER, description: 'Otro equipo' })
+      .expect(422);
+    expect(mixed.body.title).toBe('La bitácora mezcla equipos distintos');
+    // The ticket's own asset sent explicitly is fine.
+    await api()
+      .post('/v1/work-logs')
+      .set(TECH)
+      .send({
+        ticketId: ticket.id,
+        assetId: ASSET,
+        description: 'Mismo equipo',
+      })
+      .expect(201);
+    // A ticket and an execution of different assets.
+    const tech = (await api().get('/v1/users/me').set(TECH)).body.id;
+    const today = todayInChile();
+    await api().post('/v1/preventive-plans').set(ADMIN).send({
+      name: 'Lubricación',
+      assetId: OTHER,
+      frequencyDays: 7,
+      startDate: today,
+      assignedTechnicianId: tech,
+    });
+    const [execution] = (
+      await api()
+        .get(`/v1/preventive-executions?from=${today}&to=${addDays(today, 1)}`)
+        .set(TECH)
+    ).body;
+    await api()
+      .post('/v1/work-logs')
+      .set(TECH)
+      .send({
+        ticketId: ticket.id,
+        executionId: execution.id,
+        description: 'Dos equipos',
+      })
+      .expect(422);
+    const logs = await api()
+      .get(`/v1/work-logs?assetId=${OTHER}`)
+      .set(ADMIN)
+      .expect(200);
+    expect(logs.body.total).toBe(0);
+  });
 });
