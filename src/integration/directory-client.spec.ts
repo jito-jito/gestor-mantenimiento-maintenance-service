@@ -110,4 +110,50 @@ describe('GraphDirectoryClient', () => {
     await outcome;
     expect(graph.attempts()).toBe(6);
   });
+
+  it('on deactivation removes every App Role of the app from that person only', async () => {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string, init?: RequestInit) => {
+        const method = init?.method ?? 'GET';
+        const path = url.replace('https://graph.microsoft.com/v1.0', '');
+        calls.push(`${method} ${path.split('?')[0]}`);
+        if (url.includes('/oauth2/v2.0/token'))
+          return json({ access_token: 't', expires_in: 3600 });
+        if (path.startsWith('/users?'))
+          return json({ value: [{ id: 'user-1' }] });
+        if (path.startsWith("/servicePrincipals(appId='"))
+          return json({
+            id: SP,
+            appRoles: [{ id: ROLE_TECH, value: 'TECHNICIAN' }],
+          });
+        if (
+          method === 'GET' &&
+          path.startsWith(`/servicePrincipals/${SP}/appRoleAssignedTo`)
+        )
+          return json({
+            value: [
+              { id: 'a-1', principalId: 'user-1', appRoleId: ROLE_TECH },
+              { id: 'a-2', principalId: 'someone-else', appRoleId: ROLE_TECH },
+              { id: 'a-3', principalId: 'user-1', appRoleId: 'role-other' },
+            ],
+          });
+        if (method === 'DELETE') return new Response(null, { status: 204 });
+        return json(
+          { error: { message: `unexpected ${method} ${path}` } },
+          500,
+        );
+      }),
+    );
+    const client = new GraphDirectoryClient();
+    // Registered before the integration: no oid yet, found by e-mail.
+    await expect(client.revoke(null, 'luis@planta.cl')).resolves.toBe(
+      'existing',
+    );
+    expect(calls.filter((c) => c.startsWith('DELETE'))).toEqual([
+      `DELETE /servicePrincipals/${SP}/appRoleAssignedTo/a-1`,
+      `DELETE /servicePrincipals/${SP}/appRoleAssignedTo/a-3`,
+    ]);
+  });
 });

@@ -30,6 +30,12 @@ export interface DirectoryClient {
     email: string,
     role: Role,
   ): Promise<DirectoryStatus>;
+  /**
+   * Removes every App Role of this application from the person (deactivation). With
+   * «Assignment required» on, Entra ID then refuses their sign-in and their token renewals.
+   * The person stays in the tenant: other apps of the organisation are not touched.
+   */
+  revoke(oid: string | null, email: string): Promise<DirectoryStatus>;
 }
 
 export const DIRECTORY_CLIENT = Symbol('DIRECTORY_CLIENT');
@@ -43,6 +49,10 @@ export class DisabledDirectoryClient implements DirectoryClient {
   async setRole(): Promise<DirectoryStatus> {
     return 'disabled';
   }
+
+  async revoke(): Promise<DirectoryStatus> {
+    return 'disabled';
+  }
 }
 
 /** Test double: off unless a test turns it on; records the calls and can be told to fail. */
@@ -50,7 +60,7 @@ export class FakeDirectoryClient implements DirectoryClient {
   readonly calls: {
     op: string;
     email: string;
-    role: Role;
+    role?: Role;
     oid?: string | null;
   }[] = [];
   enabled = false;
@@ -77,6 +87,13 @@ export class FakeDirectoryClient implements DirectoryClient {
     if (!this.enabled) return 'disabled';
     if (this.failing) throw directoryDown();
     this.calls.push({ op: 'setRole', email, role, oid });
+    return 'existing';
+  }
+
+  async revoke(oid: string | null, email: string): Promise<DirectoryStatus> {
+    if (!this.enabled) return 'disabled';
+    if (this.failing) throw directoryDown();
+    this.calls.push({ op: 'revoke', email, oid });
     return 'existing';
   }
 }
@@ -165,6 +182,20 @@ export class GraphDirectoryClient implements DirectoryClient {
     return 'existing';
   }
 
+  async revoke(oid: string | null, email: string): Promise<DirectoryStatus> {
+    // A user registered before the integration may have no oid yet: look them up by e-mail.
+    const id = oid ?? (await this.findUser(email));
+    if (!id) return 'disabled';
+    const sp = await this.loadServicePrincipal();
+    for (const a of await this.assignmentsOf(sp.id, id)) {
+      await this.graph(
+        'DELETE',
+        `/servicePrincipals/${sp.id}/appRoleAssignedTo/${a.id}`,
+      );
+    }
+    return 'existing';
+  }
+
   /** Removes this application's other roles from the person and adds the requested one. */
   private async assign(oid: string, role: Role): Promise<void> {
     const sp = await this.loadServicePrincipal();
@@ -173,11 +204,7 @@ export class GraphDirectoryClient implements DirectoryClient {
       throw directoryDown(
         `El rol ${role} no existe en el registro de la aplicación.`,
       );
-    const current = await this.graph<{ value: Assignment[] }>(
-      'GET',
-      `/servicePrincipals/${sp.id}/appRoleAssignedTo?$top=999`,
-    );
-    const mine = current.value.filter((a) => a.principalId === oid);
+    const mine = await this.assignmentsOf(sp.id, oid);
     for (const a of mine.filter((a) => a.appRoleId !== target.id)) {
       await this.graph(
         'DELETE',
@@ -198,6 +225,18 @@ export class GraphDirectoryClient implements DirectoryClient {
         REPLICATION_WAITS_MS,
       );
     }
+  }
+
+  /** The person's App Role assignments on this application. */
+  private async assignmentsOf(
+    servicePrincipalId: string,
+    oid: string,
+  ): Promise<Assignment[]> {
+    const current = await this.graph<{ value: Assignment[] }>(
+      'GET',
+      `/servicePrincipals/${servicePrincipalId}/appRoleAssignedTo?$top=999`,
+    );
+    return current.value.filter((a) => a.principalId === oid);
   }
 
   /** A member or guest whose mail or user name is the e-mail. */

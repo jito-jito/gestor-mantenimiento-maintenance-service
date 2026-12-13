@@ -32,7 +32,7 @@ Health checks: `GET /health/live` y `GET /health/ready` (verifica la base).
 - **Activo:** al crear una incidencia, bitácora o plan se valida en Asset Service (`/internal/v1/assets/{id}`, timeout 2 s, circuit breaker). Si Asset no responde: 503 y no se crea nada.
 - **Avisos (arquitectura 6.4):** la solicitud se guarda en `notification_requests` con el cambio y se envía a Notification tras el commit. Si falla, un ciclo interno reintenta cada 60 s con espera de 1, 2, 4, 8 y 16 min; luego queda FAILED para reenvío manual.
 - **Preventivo sin job:** las ejecuciones se crean al guardar el plan y al consultar el calendario; OVERDUE se calcula al leer. El mismo ciclo pide los avisos de «vence mañana» y «vencida», una vez por ejecución.
-- **Usuarios:** un usuario se registra al primer uso (con el rol de su token) o lo registra un admin por correo; la baja es lógica y bloquea su acceso (403).
+- **Usuarios:** un usuario se registra al primer uso (con el rol de su token) o lo registra un admin por correo; la baja es lógica y bloquea su acceso: `ActiveUserGuard` responde 403 en todos los endpoints desde la llamada siguiente, aunque su token de Entra ID siga vigente.
 
 ## Seguridad
 
@@ -46,7 +46,7 @@ Con `DIRECTORY_PROVIDER=graph`, registrar un usuario en la plataforma (`POST /v1
 2. Le asigna el App Role elegido (ADMIN, TECHNICIAN o AUDITOR) en la aplicación «Gestor Mantenimiento SPA».
 3. Guarda el usuario con su `entra_oid`, así queda enlazado cuando inicia sesión. La respuesta trae `directory`: `invited`, `existing` o `disabled`.
 
-Cambiar el rol (`PUT /v1/users/:id`) mueve el App Role en Entra ID. Entra ID se actualiza primero: si no responde, la API devuelve 503 y no guarda nada. La baja (`DELETE`) sigue siendo solo de la plataforma.
+Cambiar el rol (`PUT /v1/users/:id`) mueve el App Role en Entra ID. Entra ID se actualiza primero: si no responde, la API devuelve 503 y no guarda nada. La baja (`DELETE`) le quita todos los App Roles de esta aplicación en Entra ID (con «Asignación requerida», ya no puede iniciar sesión ni renovar su token); también va primero y, si Entra ID no responde, el usuario sigue activo. Un usuario creado antes de la integración se busca por correo.
 
 Usa un registro aparte, «Gestor Mantenimiento Directorio», con credenciales de cliente y los permisos de aplicación de Microsoft Graph `User.Invite.All`, `User.Read.All`, `Application.Read.All` y `AppRoleAssignment.ReadWrite.All` (con consentimiento del administrador). El secreto va en SSM Parameter Store, nunca en el repo. Sin la variable, el servicio funciona como antes.
 

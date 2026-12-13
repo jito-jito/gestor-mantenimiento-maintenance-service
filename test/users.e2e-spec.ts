@@ -73,6 +73,20 @@ describe('Maintenance Service /v1/users (RF-06)', () => {
       .send({ reason: 'Dejó la empresa' })
       .expect(204);
     await api().get('/v1/users/me').set(TECH).expect(403);
+    // H02: every endpoint, not only /users/me, while their token would still be valid.
+    const denied = await api().get('/v1/tickets').set(TECH).expect(403);
+    expect(denied.body.title).toBe(
+      'Tu usuario fue dado de baja en la plataforma',
+    );
+    await api()
+      .post('/v1/work-logs')
+      .set(TECH)
+      .send({
+        assetId: '00000000-0000-4000-8000-000000000001',
+        description: 'x',
+        minutesSpent: 1,
+      })
+      .expect(403);
     const all = await api()
       .get('/v1/users?includeInactive=true')
       .set(ADMIN)
@@ -80,6 +94,26 @@ describe('Maintenance Service /v1/users (RF-06)', () => {
     expect(
       all.body.items.find((u: { id: string }) => u.id === tech.id).isActive,
     ).toBe(false);
+  });
+
+  it('blocks a user deactivated before their first sign-in (matched by e-mail)', async () => {
+    const pre = (
+      await api()
+        .post('/v1/users')
+        .set(ADMIN)
+        .send({
+          email: 'luis@planta.cl',
+          displayName: 'Luis',
+          role: 'TECHNICIAN',
+        })
+        .expect(201)
+    ).body;
+    await api()
+      .delete(`/v1/users/${pre.id}`)
+      .set(ADMIN)
+      .send({ reason: 'No se incorporó' })
+      .expect(204);
+    await api().get('/v1/tickets').set(TECH).expect(403);
   });
 
   it('does not let an admin deactivate themselves, nor others manage users', async () => {
@@ -174,6 +208,48 @@ describe('Maintenance Service /v1/users (RF-06)', () => {
         .send({ email: 'dup@planta.cl', displayName: 'Dup 2', role: 'AUDITOR' })
         .expect(409);
       expect(ctx.directory.calls).toHaveLength(1);
+    });
+
+    it('removes the App Role on deactivation, and keeps the user active if Entra ID fails', async () => {
+      const u = (
+        await api()
+          .post('/v1/users')
+          .set(ADMIN)
+          .send({
+            email: 'baja@planta.cl',
+            displayName: 'Baja',
+            role: 'TECHNICIAN',
+          })
+          .expect(201)
+      ).body;
+
+      ctx.directory.failing = true;
+      const down = await api()
+        .delete(`/v1/users/${u.id}`)
+        .set(ADMIN)
+        .send({ reason: 'Dejó la empresa' })
+        .expect(503);
+      expect(down.body.title).toContain('Entra ID');
+      expect(
+        (await api().get(`/v1/users/${u.id}`).set(ADMIN)).body.isActive,
+      ).toBe(true);
+
+      ctx.directory.failing = false;
+      await api()
+        .delete(`/v1/users/${u.id}`)
+        .set(ADMIN)
+        .send({ reason: 'Dejó la empresa' })
+        .expect(204);
+      expect(ctx.directory.calls.filter((c) => c.op === 'revoke')).toEqual([
+        { op: 'revoke', email: 'baja@planta.cl', oid: 'oid-baja@planta.cl' },
+      ]);
+      await api()
+        .get('/v1/tickets')
+        .set({
+          'X-Demo-Role': 'TECHNICIAN',
+          'X-Demo-User': 'oid-baja@planta.cl',
+        })
+        .expect(403);
     });
 
     it('moves the App Role only when the role changes, and keeps it if Entra ID fails', async () => {

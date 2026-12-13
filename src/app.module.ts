@@ -7,6 +7,7 @@ import {
 import { APP_FILTER, APP_GUARD, APP_PIPE } from '@nestjs/core';
 import { ProblemFilter } from './common/problem.js';
 import { RequestIdMiddleware, RolesGuard } from './common/request-context.js';
+import { ActiveUserGuard } from './users/active-user.guard.js';
 import { DatabaseModule } from './db/database.module.js';
 import { HealthController } from './health/health.controller.js';
 import { ASSET_CLIENT, HttpAssetClient } from './integration/asset-client.js';
@@ -55,6 +56,8 @@ import { UsersService } from './users/users.service.js';
     { provide: NOTIFICATION_CLIENT, useClass: HttpNotificationClient },
     { provide: DIRECTORY_CLIENT, useFactory: directoryClientFactory },
     { provide: APP_GUARD, useClass: RolesGuard },
+    // After RolesGuard, which sets req.actor.
+    { provide: APP_GUARD, useClass: ActiveUserGuard },
     { provide: APP_FILTER, useClass: ProblemFilter },
     {
       provide: APP_PIPE,

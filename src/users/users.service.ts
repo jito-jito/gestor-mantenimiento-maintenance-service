@@ -29,8 +29,10 @@ import type {
  * API (just in time, with the role of their token). A deactivated user gets 403.
  *
  * With the directory integration on, registering a user also invites the e-mail to the
- * tenant and assigns the App Role, and a role change moves the App Role, so the admin
- * manages access from the platform. Entra ID is updated first: if it fails, nothing is saved.
+ * tenant and assigns the App Role, a role change moves the App Role and a deactivation
+ * removes it (Entra ID then refuses their sign-in), so the admin manages access from the
+ * platform. Entra ID is updated first: if it fails, nothing is saved. ActiveUserGuard
+ * rejects a deactivated user on every endpoint at once, before their token expires.
  */
 @Injectable()
 export class UsersService {
@@ -271,6 +273,18 @@ export class UsersService {
     if (me.id === id) {
       throw new ProblemException(422, 'No puedes darte de baja a ti mismo');
     }
+    const [target] = await this.db.select().from(users).where(eq(users.id, id));
+    if (!target || !target.isActive) {
+      throw new ProblemException(
+        404,
+        'El usuario no existe o ya fue dado de baja',
+      );
+    }
+    // Access is cut in Entra ID first: if that fails the user stays active and nothing changes.
+    const directory = await this.directory.revoke(
+      target.entraOid,
+      target.email,
+    );
     await this.db.transaction(async (tx) => {
       const [after] = await tx
         .update(users)
@@ -289,7 +303,7 @@ export class UsersService {
       await tx.insert(userHistory).values({
         userId: id,
         operation: 'DEACTIVATE',
-        changeData: { reason },
+        changeData: { reason, directory },
         actorId: actor.id,
         requestId,
       });
