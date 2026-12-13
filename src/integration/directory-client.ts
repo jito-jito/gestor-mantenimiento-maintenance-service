@@ -101,6 +101,9 @@ interface Assignment {
 }
 
 const GRAPH = 'https://graph.microsoft.com/v1.0';
+/** Waits before each retry of an assignment to a just-invited guest (about 15 s in total). */
+const REPLICATION_WAITS_MS = [1_000, 2_000, 3_000, 4_000, 5_000];
+const NOT_YET = Symbol('not replicated yet');
 
 /**
  * Microsoft Graph with the client credentials of a separate app registration
@@ -182,6 +185,8 @@ export class GraphDirectoryClient implements DirectoryClient {
       );
     }
     if (!mine.some((a) => a.appRoleId === target.id)) {
+      // A guest just invited takes some seconds to replicate inside Entra ID: until then Graph
+      // answers 400 "Not a valid reference update" (or 404), so the assignment is retried.
       await this.graph(
         'POST',
         `/servicePrincipals/${sp.id}/appRoleAssignedTo`,
@@ -190,6 +195,7 @@ export class GraphDirectoryClient implements DirectoryClient {
           resourceId: sp.id,
           appRoleId: target.id,
         },
+        REPLICATION_WAITS_MS,
       );
     }
   }
@@ -225,7 +231,26 @@ export class GraphDirectoryClient implements DirectoryClient {
     method: string,
     path: string,
     body?: unknown,
+    replicationWaitsMs: readonly number[] = [],
   ): Promise<T> {
+    for (const wait of replicationWaitsMs) {
+      const result = await this.send<T>(method, path, body, true);
+      if (result !== NOT_YET) return result;
+      this.logger.log(
+        `Graph ${method} ${path.split('?')[0]}: principal not replicated yet, retrying in ${wait} ms`,
+      );
+      await new Promise((resolve) => setTimeout(resolve, wait));
+    }
+    return (await this.send<T>(method, path, body, false)) as T;
+  }
+
+  /** One call; with `tolerateReplication`, a "not replicated yet" answer returns NOT_YET. */
+  private async send<T>(
+    method: string,
+    path: string,
+    body: unknown,
+    tolerateReplication: boolean,
+  ): Promise<T | typeof NOT_YET> {
     let response: Response;
     try {
       response = await fetch(`${GRAPH}${path}`, {
@@ -246,6 +271,13 @@ export class GraphDirectoryClient implements DirectoryClient {
     }
     if (!response.ok) {
       const text = await response.text();
+      if (
+        tolerateReplication &&
+        (response.status === 404 ||
+          (response.status === 400 && text.includes('Not a valid reference')))
+      ) {
+        return NOT_YET;
+      }
       this.logger.error(
         `Graph ${method} ${path.split('?')[0]} → ${response.status} ${text.slice(0, 300)}`,
       );
