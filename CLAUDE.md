@@ -44,7 +44,7 @@ Estructura (igual en los tres servicios; `asset-service` es la referencia más c
 Reglas:
 
 - **Deny by default:** todo handler declara `@Roles(...)` según la matriz de la sección 4.3 de la arquitectura, o `@Public()` (solo health). Sin decorador, el `RolesGuard` responde 403.
-- Cada cambio de un recurso y su fila de historial (`*_history`) se escriben en la misma transacción. El historial es append-only: el código nunca lo actualiza ni lo borra.
+- Cada cambio de un recurso y su fila de historial (`*_history`) se escriben en la misma transacción. El historial es append-only: el código nunca lo actualiza ni lo borra, y la base lo impone: la migración `append_only_history` pone triggers que rechazan UPDATE, DELETE y TRUNCATE en `user_history`, `ticket_history`, `ticket_approvals`, `preventive_history` y `work_log_revisions`. Una corrección de historial no se hace a mano: se agrega una fila nueva.
 - Bajas lógicas (`is_active` + motivo) en vez de `DELETE` físico. `DELETE` en la API significa baja, cancelación o anulación.
 - Concurrencia optimista: los `PUT` reciben `version` y actualizan con `WHERE version = ?`. Si no hay fila afectada, 409.
 - Errores con `ProblemException(status, título en español, detalle)`. El filtro global agrega `requestId` e `instance`.
